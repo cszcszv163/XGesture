@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
@@ -588,7 +589,10 @@ internal fun InjectTextGroupChip(
                     modifier = Modifier
                         .size(16.dp)
                         .clickable(enabled = enabled && onToggleVisible != null) {
-                            onToggleVisible?.invoke()
+                            // 防止“想选中分组却误触眼睛”：未选中的分组点眼睛只做选中，
+                            // 选中之后再点眼睛才切换显隐。隐藏一个分组需要“选中 → 再点眼睛”，
+                            // 避免切换分组时不小心把分组隐藏。
+                            if (selected) onToggleVisible?.invoke() else onClick()
                         },
                 )
                 Spacer(modifier = Modifier.width(3.dp))
@@ -814,6 +818,7 @@ internal fun InjectTextEntryTile(
                 },
             )
             .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
         if (entry.type.isAttachment) {
             InjectTextAttachmentEntryContent(

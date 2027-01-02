@@ -34,4 +34,47 @@ class InjectTextTriggerTest {
         assertTrue(InjectTextTrigger.matchingEntries(entries, "").isEmpty())
     }
 
+
+    @Test
+    fun groupRegexTriggerIsFoundForClearing() {
+        val group = InjectTextGroup(id = "g1", name = "g", triggerWords = "/t\\d+")
+        val item = InjectTextEntry(
+            id = "e1",
+            groupId = "g1",
+            name = "n",
+            content = "x",
+        )
+        val input = "hello /t42"
+        val matches = InjectTextTrigger.matchingEntriesAtCursor(
+            listOf(item), listOf(group), emptyList(), input, input.length,
+        )
+        assertEquals(listOf("e1"), matches.map { it.id })
+        val trigger = InjectTextTrigger.findNearestTriggerForEntry(
+            item, listOf(group), emptyList(), input, input.length,
+        )
+        assertEquals("/t42", trigger?.text)
+    }
+
+    @Test
+    fun parentTagTriggerIsFoundForClearing() {
+        val parent = InjectTextTag(id = "t1", groupId = "g1", name = "p", triggerWords = "/p\\d+")
+        val child = InjectTextTag(id = "t2", groupId = "g1", parentId = "t1", name = "c")
+        val item = InjectTextEntry(
+            id = "e1",
+            groupId = "g1",
+            tagId = "t2",
+            name = "n",
+            content = "x",
+        )
+        val input = "hello /p42"
+        val matches = InjectTextTrigger.matchingEntriesAtCursor(
+            listOf(item), emptyList(), listOf(parent, child), input, input.length,
+        )
+        assertEquals(listOf("e1"), matches.map { it.id })
+        val trigger = InjectTextTrigger.findNearestTriggerForEntry(
+            item, emptyList(), listOf(parent, child), input, input.length,
+        )
+        assertEquals("/p42", trigger?.text)
+    }
+
 }

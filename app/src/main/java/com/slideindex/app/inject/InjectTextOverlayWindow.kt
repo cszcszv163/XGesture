@@ -389,6 +389,14 @@ object InjectTextOverlayWindow {
         runCatching { wm.updateViewLayout(view, params) }
     }
 
+    /** 让弹窗能保持以条目中心线居中所需的最大高度。 */
+    private fun maxHeightPxForCenter(centerY: Float?, screenH: Int): Int {
+        val center = centerY ?: return screenH.coerceAtLeast(1)
+        return (2f * minOf(center, screenH - center)).toInt()
+            .coerceAtLeast(1)
+            .coerceAtMost(screenH.coerceAtLeast(1))
+    }
+
     /** 面板附件条目右滑：在面板右侧（空间不足时左侧）打开与快速输入一致的多选悬浮窗。 */
     private fun openAttachmentPicker(entry: InjectTextEntry, centerY: Float?) {
         val app = appContext ?: return
@@ -423,9 +431,10 @@ object InjectTextOverlayWindow {
             anchorY = anchorY,
             anchorCenterY = centerY,
             maxWidthPx = maxWidth,
-            maxHeightPx = view.height.coerceAtLeast(1),
+            maxHeightPx = maxHeightPxForCenter(centerY, screenH),
             settings = panel,
             panelStyle = true,
+            backdrop = blurBackdropBitmap,
             onHideQuickWindow = { hideForDrag() },
             onRestoreQuickWindow = { restoreAfterDrag() },
         )

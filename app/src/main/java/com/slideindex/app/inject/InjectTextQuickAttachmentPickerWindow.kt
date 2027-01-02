@@ -5,6 +5,15 @@ import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -94,6 +103,7 @@ object InjectTextQuickAttachmentPickerWindow {
         maxHeightPx: Int,
         settings: InjectTextPanelSettings,
         panelStyle: Boolean = false,
+        backdrop: android.graphics.Bitmap? = null,
         onHideQuickWindow: () -> Unit,
         onRestoreQuickWindow: () -> Unit,
     ) {
@@ -117,6 +127,7 @@ object InjectTextQuickAttachmentPickerWindow {
                     maxWidthPx = maxWidthPx,
                     maxHeightPx = maxHeightPx,
                     panelStyle = panelStyle,
+                    backdrop = backdrop,
                     onSend = { paths -> send(view, entry, paths) },
                 )
             }
@@ -137,6 +148,8 @@ object InjectTextQuickAttachmentPickerWindow {
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             OverlayWindowTypes.ensureNoBrightnessOverride(this)
+            // 不使用整窗 FLAG_BLUR_BEHIND：那会把多选窗外部的背景也模糊。
+            // 模糊只由窗口内部裁剪后的截图画布实现。
         }
         if (!attachment.attach(WindowAttachment.fromWindowManager(wm), view, params)) {
             OverlayCompose.disposeComposeView(view)
@@ -244,9 +257,14 @@ private fun AttachmentPickerContent(
     maxWidthPx: Int,
     maxHeightPx: Int,
     panelStyle: Boolean,
+    backdrop: android.graphics.Bitmap?,
     onSend: (List<String>) -> Unit,
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
+    val backdropImage = remember(backdrop) { backdrop?.asImageBitmap() }
+    val (screenPxW, screenPxH) = remember { OverlayScreenMetrics.sizePx(context) }
+    var backdropOrigin by remember { mutableStateOf(Offset.Zero) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val maxWidthDp = with(density) { maxWidthPx.coerceAtLeast(1).toDp() }
     val maxHeightDp = with(density) { maxHeightPx.coerceAtLeast(1).toDp() }
@@ -255,8 +273,13 @@ private fun AttachmentPickerContent(
     val tint = Color(settings.effectiveTintArgb(androidx.compose.foundation.isSystemInDarkTheme()))
     val contentColor = if (tint.luminance() > 0.55f) Color(0xFF141414) else Color.White
     val mutedColor = contentColor.copy(alpha = 0.78f)
-    // 多选窗背景不透明：不再绘制模糊截图，避免模糊区域与窗口错位。
-    val effectiveAlpha = if (panelStyle) 1f else settings.opacity
+    // 毛玻璃：半径大于 0 时让窗口后方的真实内容模糊并透出，底色压到 55% 以内；
+    // 没有开启模糊时，面板内启动的多选窗保持不透明。
+    val effectiveAlpha = when {
+        settings.blurRadiusDp > 0f -> settings.opacity.coerceAtMost(0.55f)
+        panelStyle -> 1f
+        else -> settings.opacity
+    }
     val cornerRadius = if (panelStyle) 22.dp else 16.dp
     val paths = remember(entry.content) {
         InjectTextAttachments.resolvedPaths(entry.content)
@@ -314,6 +337,48 @@ private fun AttachmentPickerContent(
             .heightIn(max = contentMaxHeight)
             .clip(RoundedCornerShape(cornerRadius)),
     ) {
+        if (backdropImage != null && settings.blurRadiusDp > 0f) {
+            // 多选窗自身区域内的毛玻璃：取整屏截图，按多选窗真实屏幕位置裁剪到自身大小后模糊。
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .onGloballyPositioned { coords ->
+                        val loc = IntArray(2)
+                        hostView.getLocationOnScreen(loc)
+                        val inWindow = coords.positionInWindow()
+                        backdropOrigin = Offset(loc[0] + inWindow.x, loc[1] + inWindow.y)
+                    },
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(settings.blurRadiusDp.dp),
+                ) {
+                    if (screenPxW <= 0 || screenPxH <= 0) return@Canvas
+                    val scaleX = backdropImage.width.toFloat() / screenPxW.toFloat()
+                    val scaleY = backdropImage.height.toFloat() / screenPxH.toFloat()
+                    val srcLeft = (backdropOrigin.x * scaleX).toInt()
+                        .coerceIn(0, (backdropImage.width - 1).coerceAtLeast(0))
+                    val srcTop = (backdropOrigin.y * scaleY).toInt()
+                        .coerceIn(0, (backdropImage.height - 1).coerceAtLeast(0))
+                    val srcWidth = (size.width * scaleX).toInt().coerceAtLeast(1)
+                    val srcHeight = (size.height * scaleY).toInt().coerceAtLeast(1)
+                    drawImage(
+                        image = backdropImage,
+                        srcOffset = IntOffset(srcLeft, srcTop),
+                        srcSize = IntSize(
+                            srcWidth.coerceAtMost(backdropImage.width - srcLeft),
+                            srcHeight.coerceAtMost(backdropImage.height - srcTop),
+                        ),
+                        dstSize = IntSize(
+                            size.width.toInt().coerceAtLeast(1),
+                            size.height.toInt().coerceAtLeast(1),
+                        ),
+                        filterQuality = FilterQuality.High,
+                    )
+                }
+            }
+        }
     Column(
         modifier = Modifier
             .fillMaxWidth()

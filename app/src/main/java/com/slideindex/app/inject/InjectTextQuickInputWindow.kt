@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -818,12 +819,9 @@ object InjectTextQuickInputWindow {
         } else {
             lastWindowBottom = params.y + newHeight
         }
-        // 高度动画期间每帧写 Compose state 会触发整棵列表重组，造成卡顿。
-        // 位置状态等尺寸稳定后再更新；绘制层仍能及时跟上窗口位置。
-        sizeOriginUpdateGeneration++
-        mainHandler.postDelayed({
-            updateWindowOriginState()
-        }, 180L)
+        // 现在高度变化没有逐帧动画；立即同步位置，避免首次显示约 180ms 后
+        // 延迟回调再改一次背景偏移，造成背景“突然变一下”。
+        updateWindowOriginState()
     }
 
     private fun updateWindowOriginState() {
@@ -839,10 +837,11 @@ object InjectTextQuickInputWindow {
         windowYState.value = windowTop
     }
 
-    private fun showAttachmentPicker(entry: InjectTextEntry, centerScreenY: Float? = null) {
+    private fun showAttachmentPicker(entry: InjectTextEntry, centerInWindowY: Float? = null) {
         val app = appContext ?: return
         val view = composeView ?: return
         val params = layoutParams ?: return
+        val centerScreenY = centerInWindowY
         val density = view.resources.displayMetrics.density
         val wm = windowManager ?: return
         val (screenW, screenH) = OverlayScreenMetrics.sizePx(view.context)
@@ -861,6 +860,10 @@ object InjectTextQuickInputWindow {
         }
         val availableWidth = (screenW - quickRight).coerceAtLeast(1)
         val popupWidthPx = minOf(desiredWidth, availableWidth)
+        val popupMaxHeight = centerScreenY?.let { centerY ->
+            (2f * minOf(centerY, screenH - centerY)).toInt().coerceAtLeast(1)
+                .coerceAtMost(screenH)
+        } ?: screenH
         if (entry.type.isAttachment) {
             InjectTextQuickAttachmentPickerWindow.show(
                 context = app,
@@ -870,8 +873,9 @@ object InjectTextQuickInputWindow {
                 anchorCenterY = centerScreenY,
                 maxWidthPx = popupWidthPx,
                 // 高度按附件条目数自适应，只受屏幕可用高度限制，不再受快速输入窗自身高度限制。
-                maxHeightPx = screenH.coerceAtLeast(1),
+                maxHeightPx = popupMaxHeight.coerceAtLeast(1),
                 settings = panelState.value,
+                backdrop = backdropBitmap,
                 onHideQuickWindow = { hideForExternalDrag() },
                 onRestoreQuickWindow = { restoreAfterExternalDrag() },
             )
@@ -883,7 +887,7 @@ object InjectTextQuickInputWindow {
                 anchorY = windowYState.value.coerceAtLeast(0),
                 anchorCenterY = centerScreenY,
                 maxWidthPx = popupWidthPx,
-                maxHeightPx = screenH.coerceAtLeast(1),
+                maxHeightPx = popupMaxHeight.coerceAtLeast(1),
                 settings = panelState.value,
                 onPick = { subItem ->
                     appContext?.let { ctx ->
@@ -1048,7 +1052,13 @@ object InjectTextQuickInputWindow {
         lastWindowBottom = if (above) pinnedBottom else params.y + h
         if (updateBackdropState) {
             windowXState.value = params.x
-            windowYState.value = params.y
+            // BOTTOM gravity 的 params.y 是「到屏幕底边的距离」，不是窗口顶边；
+            // 这里统一写入真实的屏幕顶边坐标，供多选窗定位与背景裁剪使用。
+            windowYState.value = if (above) {
+                (screenH - params.y - h).coerceAtLeast(0)
+            } else {
+                params.y
+            }
         }
         runCatching { wm.updateViewLayout(view, params) }
     }

@@ -103,8 +103,15 @@ object InjectTextTrigger {
         tags: List<InjectTextTag>,
     ): List<String> = buildList {
         if (entry.triggerWords.isNotBlank()) add(entry.triggerWords)
-        entry.tagId?.let { tagId ->
-            tags.firstOrNull { it.id == tagId }?.triggerWords?.takeIf { it.isNotBlank() }?.let(::add)
+        // 与匹配逻辑保持一致：第二层标签的条目也可能是被第一层标签触发词命中的，
+        // 点击条目清理时要把当前标签及所有祖先标签的触发词都纳入查找。
+        val tagsById = tags.associateBy { it.id }
+        val visited = mutableSetOf<String>()
+        var tagId = entry.tagId
+        while (tagId != null && visited.add(tagId)) {
+            val tag = tagsById[tagId] ?: break
+            if (tag.triggerWords.isNotBlank()) add(tag.triggerWords)
+            tagId = tag.parentId
         }
         groups.firstOrNull { it.id == entry.groupId }?.triggerWords?.takeIf { it.isNotBlank() }?.let(::add)
     }
